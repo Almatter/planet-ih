@@ -1,7 +1,7 @@
 import { Room, capacity, chatLimit, maxMuteSeconds, cleanName, colors, width, height, position } from './room.js?v=17';
-import { SocketRoom } from './socket-room.js?v=17';
+import { SocketRoom } from './socket-room.js?v=19';
 import { multiplayerEndpoint } from './multiplayer-config.js?v=17';
-import { roomIdPattern } from './room-rules.js';
+import { historyLimit, roomIdPattern, sameAvatar } from './room-rules.js?v=19';
 import { avatarArtReady, avatarBounds, avatarOptions, cleanAvatar, drawAvatar, setPublishedAvatarLayout, walkPose } from './avatar.js?v=14';
 import { loadAvatarLayout } from './avatar-layout.js?v=14';
 import { backdrops, defaultAmbience, tracks } from './ambience.js';
@@ -24,6 +24,11 @@ const chatLog = byId('chat-log');
 const chatNotice = byId('chat-notice');
 const chatEnd = byId('chat-end');
 const avatarEditor = byId('avatar-editor');
+const applyProfile = byId('apply-profile');
+const profileStatus = byId('profile-status');
+const editChatDialog = byId('edit-chat-dialog');
+const editChatText = byId('edit-chat-text');
+const chatRows = new Map();
 const shareReply = byId('share-reply');
 const joinDraftKey = 'planet-ih-join-draft';
 const socketSessionKey = 'planet-ih-multiplayer-session';
@@ -47,6 +52,7 @@ let inviteId;
 let destination;
 let unread = 0;
 let mutingId;
+let editingChatId;
 let playerAvatar;
 let previewAngle = 'south';
 
@@ -58,9 +64,9 @@ function loadProfile() {
   }
 }
 
-function saveProfile() {
+function saveProfile(name = cleanName(nameInput.value), avatar = playerAvatar) {
   try {
-    localStorage.setItem('planet-ih-profile', JSON.stringify({ name: cleanName(nameInput.value), avatar: playerAvatar }));
+    localStorage.setItem('planet-ih-profile', JSON.stringify({ name, avatar }));
   } catch {
     // The profile still applies to the current tab.
   }
@@ -99,8 +105,10 @@ for (const [key, choices] of Object.entries(avatarOptions)) {
   select.value = playerAvatar[key];
   select.addEventListener('change', () => {
     playerAvatar = { ...playerAvatar, [key]: select.value };
-    room.local.avatar = playerAvatar;
-    saveProfile();
+    if (!(room instanceof SocketRoom)) {
+      room.local.avatar = playerAvatar;
+      saveProfile();
+    } else profileStatus.textContent = '';
     updateAvatarPreview();
   });
   field.append(label, select);
@@ -313,11 +321,13 @@ function setMode(next) {
   byId('browser-transfer').hidden = mode !== 'join' || byId('reply').disabled || !byId('browser-invite-fallback').value;
   byId('leave').hidden = mode === 'solo';
   byId('leave').textContent = mode === 'host' ? 'Close room' : mode === 'join' ? 'Cancel join' : 'Leave room';
-  byId('room-name').hidden = mode === 'guest' || (usesWebSockets && mode === 'host');
-  const joining = mode === 'join' && (byId('reply').disabled || !byId('answer').hidden || room instanceof SocketRoom);
-  nameInput.disabled = joining || mode === 'guest' || (usesWebSockets && mode === 'host');
-  avatarEditor.hidden = mode === 'host' || mode === 'guest' || joining;
   const canChat = mode === 'host' || mode === 'guest';
+  const canEditProfile = canChat && room instanceof SocketRoom && room.profileEditing;
+  byId('room-name').hidden = !canEditProfile && (mode === 'guest' || (usesWebSockets && mode === 'host'));
+  const joining = mode === 'join' && (byId('reply').disabled || !byId('answer').hidden || room instanceof SocketRoom);
+  nameInput.disabled = joining || byId('room-name').hidden;
+  avatarEditor.hidden = joining || (canChat && !canEditProfile);
+  applyProfile.hidden = profileStatus.hidden = !canEditProfile;
   document.querySelector('.audio-options').hidden = !canChat;
   updateChatAccess();
   updateAmbience(room?.ambience ?? defaultAmbience);
@@ -328,23 +338,88 @@ function showChat(entries, silent) {
     (!silent && entries.some(entry => entry.playerId === room.local.id));
   const incoming = silent ? 0 : entries.filter(entry => entry.playerId !== room.local.id).length;
   const added = document.createDocumentFragment();
-  for (const { playerId, name, text, color } of entries) {
+  for (const { id, playerId, name, text, color, edited } of entries) {
     const row = document.createElement('li');
     const author = document.createElement('strong');
+    const message = document.createElement('span');
     author.textContent = name;
     author.style.color = color;
-    row.append(author, ' ', text);
+    message.textContent = text;
+    row.append(author, message);
+    if (id) {
+      const marker = document.createElement('small');
+      marker.className = 'chat-edited';
+      marker.textContent = ' (edited by host)';
+      marker.hidden = !edited;
+      row.append(marker);
+      chatRows.set(id, { row, playerId, message, marker });
+      if (room instanceof SocketRoom && room.isHost) row.append(chatModeration(id, name, message));
+    }
     added.append(row);
-    if (!silent) bubbles.set(playerId, { text, expires: performance.now() + 5000 + Array.from(text).length * 45 });
+    if (!silent) bubbles.set(playerId, { id, text, expires: performance.now() + 5000 + Array.from(text).length * 45 });
   }
   byId('chat-empty').hidden = true;
   chatLog.append(added);
+  while (chatRows.size > historyLimit) reviseChat({ type: 'chat-delete', id: chatRows.keys().next().value });
   if (follow) chatHistory.scrollTop = chatHistory.scrollHeight;
   if (incoming) {
     if (sfxEnabled.checked) audio.chime();
     if (!canSeeNewestMessage()) updateUnread(unread + incoming);
   }
 }
+
+function chatModeration(id, name, message) {
+  const actions = document.createElement('span');
+  actions.className = 'chat-moderation';
+  const edit = document.createElement('button');
+  edit.textContent = 'Edit';
+  edit.setAttribute('aria-label', `Edit message from ${name}`);
+  edit.addEventListener('click', () => {
+    editingChatId = id;
+    editChatText.value = message.textContent;
+    editChatDialog.showModal();
+    editChatText.focus();
+  });
+  const remove = document.createElement('button');
+  remove.textContent = 'Delete';
+  remove.setAttribute('aria-label', `Delete message from ${name}`);
+  remove.addEventListener('click', () => {
+    if (!room.moderateChat(id)) reportChatError();
+  });
+  actions.append(edit, remove);
+  return actions;
+}
+
+function reportChatError() {
+  byId('chat-status').textContent = 'The connection is busy. Try again in a moment.';
+  byId('chat-status').hidden = false;
+}
+
+function reviseChat({ type, id, text }) {
+  const entry = chatRows.get(id);
+  if (!entry) return;
+  const bubble = bubbles.get(entry.playerId);
+  if (type === 'chat-edit') {
+    entry.message.textContent = text;
+    entry.marker.hidden = false;
+    if (bubble?.id === id) Object.assign(bubble, { text, fontSize: undefined });
+  } else {
+    entry.row.remove();
+    chatRows.delete(id);
+    if (bubble?.id === id) bubbles.delete(entry.playerId);
+    if (editingChatId === id && editChatDialog.open) editChatDialog.close();
+    byId('chat-empty').hidden = Boolean(chatLog.childElementCount);
+  }
+}
+
+byId('cancel-edit-chat').addEventListener('click', () => editChatDialog.close());
+byId('edit-chat-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const text = Array.from(editChatText.value.trim()).slice(0, chatLimit).join('');
+  if (!text) return;
+  if (!room.moderateChat(editingChatId, text)) reportChatError();
+  editChatDialog.close();
+});
 
 function updateMessageCount() {
   const characters = Array.from(messageInput.value);
@@ -406,10 +481,13 @@ function reset(message, draft = null) {
   room?.close();
   saveJoinDraft(draft);
   if (muteDialog.open) muteDialog.close();
+  if (editChatDialog.open) editChatDialog.close();
+  profileStatus.textContent = '';
   destination = undefined;
   poses.clear();
   bubbles.clear();
   chatLog.replaceChildren();
+  chatRows.clear();
   updateUnread(0);
   byId('chat-empty').hidden = false;
   byId('chat-status').hidden = true;
@@ -557,8 +635,15 @@ function connectSocketRoom(session) {
     chat: showChat,
     ambience: updateAmbience,
     mute: showMute,
+    reviseChat,
+    profile(player) {
+      saveProfile(player.name, player.avatar);
+      profileStatus.textContent = 'Profile updated in this room.';
+    },
     replaceChat(entries) {
       chatLog.replaceChildren();
+      chatRows.clear();
+      if (editChatDialog.open) editChatDialog.close();
       bubbles.clear();
       byId('chat-empty').hidden = Boolean(entries.length);
       if (entries.length) showChat(entries, true);
@@ -594,6 +679,10 @@ shareRoomLink.addEventListener('click', async () => {
 });
 
 nameInput.addEventListener('input', () => {
+  if (room instanceof SocketRoom) {
+    profileStatus.textContent = '';
+    return;
+  }
   const requested = cleanName(nameInput.value) || 'Traveler';
   const guestNames = new Set([...room.players.values()].filter(player => player !== room.local).map(player => player.name.toLowerCase()));
   if (guestNames.has(requested.toLowerCase())) {
@@ -603,6 +692,16 @@ nameInput.addEventListener('input', () => {
   room.local.name = requested;
   saveProfile();
   renderRoster();
+});
+applyProfile.addEventListener('click', () => {
+  const name = cleanName(nameInput.value) || 'Traveler';
+  if (name === room.local.name && sameAvatar(playerAvatar, room.local.avatar)) {
+    profileStatus.textContent = 'Your room profile is up to date.';
+  } else if (room.updateProfile(name, playerAvatar)) {
+    profileStatus.textContent = 'Updating profile…';
+  } else {
+    profileStatus.textContent = 'Reconnect to the room and try again.';
+  }
 });
 byId('host').addEventListener('click', () => {
   if (usesWebSockets) {

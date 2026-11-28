@@ -7,8 +7,8 @@
   <meta name="description" content="Meet friends in the Isekai Hell tea house.">
   <title>Planet IH</title>
   <link rel="preload" href="./assets/avatar-atlas.png?v=14" as="image">
-  <link rel="stylesheet" href="./style.css?v=11">
-  <script type="module" src="./game.js?v=18"></script>
+  <link rel="stylesheet" href="./style.css?v=12">
+  <script type="module" src="./game.js?v=19"></script>
 </head>
 <body>
   <main>
@@ -40,6 +40,8 @@
           <p><a href="./avatar-studio.html" target="_blank" rel="noopener">Open alignment editor</a></p>
           <div id="avatar-fields"></div>
         </details>
+        <button id="apply-profile" class="primary wide" type="button" hidden>Apply profile to room</button>
+        <p id="profile-status" role="status" hidden></p>
         <div id="hosting" hidden>
           <div class="host-ambience">
             <div><label for="backdrop">Room background</label><select id="backdrop"></select></div>
@@ -135,6 +137,14 @@
           <div><label for="mute-unit">Unit</label><select id="mute-unit"><option value="60">Minutes</option><option value="1">Seconds</option><option value="3600">Hours</option></select></div>
         </div>
         <div class="actions"><button id="cancel-mute" type="button">Cancel</button><button class="primary">Mute chat</button></div>
+      </form>
+    </dialog>
+    <dialog id="edit-chat-dialog" aria-labelledby="edit-chat-title">
+      <h2 id="edit-chat-title">Edit chat message</h2>
+      <form id="edit-chat-form">
+        <label for="edit-chat-text">Message</label>
+        <textarea id="edit-chat-text" rows="3" maxlength="200" required></textarea>
+        <div class="actions"><button id="cancel-edit-chat" type="button">Cancel</button><button class="primary">Save edit</button></div>
       </form>
     </dialog>
   </main>

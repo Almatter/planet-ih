@@ -1,11 +1,13 @@
 import { Room } from './room.js?v=17';
-import { chatText, validAmbience } from './room-rules.js';
+import { chatText, validAmbience } from './room-rules.js?v=19';
 
 export class SocketRoom extends Room {
-  constructor(local, { change, status, chat, ambience, mute, replaceChat }) {
+  constructor(local, { change, status, chat, ambience, mute, replaceChat, reviseChat, profile }) {
     super(local, change, undefined, chat, ambience, mute);
     this.onStatus = status;
     this.replaceChat = replaceChat;
+    this.reviseChat = reviseChat;
+    this.onProfile = profile;
     this.roomMutes = new Map();
     this.failures = 0;
   }
@@ -91,6 +93,7 @@ export class SocketRoom extends Room {
       this.joined = true;
       this.failures = 0;
       this.isHost = packet.host;
+      this.profileEditing = packet.profileEditing === true;
       this.session.create = false;
       this.session.resume = true;
       Object.assign(this.local, packet.player);
@@ -117,6 +120,14 @@ export class SocketRoom extends Room {
       this.recordPosition(player, performance.now());
     } else if (packet.type === 'chat') {
       this.onChat([packet.entry], false);
+    } else if (packet.type === 'chat-edit' || packet.type === 'chat-delete') {
+      this.reviseChat(packet);
+    } else if (packet.type === 'profile') {
+      const player = this.players.get(packet.id);
+      if (!player) return;
+      Object.assign(player, { name: packet.name, avatar: packet.avatar });
+      if (player === this.local) this.onProfile(player);
+      this.onChange(false);
     } else if (packet.type === 'mute') {
       this.updateMute(packet);
     } else if (packet.type === 'ambience') {
@@ -137,6 +148,15 @@ export class SocketRoom extends Room {
   say(value) {
     const text = chatText(value);
     return Boolean(this.ready && text && !this.muteRemaining() && this.send({ type: 'say', text }));
+  }
+
+  updateProfile(name, avatar) {
+    return Boolean(this.ready && this.profileEditing && this.send({ type: 'profile', name, avatar }));
+  }
+
+  moderateChat(id, text) {
+    const packet = text === undefined ? { type: 'chat-delete', id } : { type: 'chat-edit', id, text: chatText(text) };
+    return Boolean(this.ready && this.isHost && this.send(packet));
   }
 
   setAmbience(ambience) {

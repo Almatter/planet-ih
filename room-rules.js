@@ -6,8 +6,14 @@ export const capacity = colors.length;
 export const width = 720;
 export const height = 500;
 export const chatLimit = 100;
+export const historyLimit = 100;
 export const maxMuteSeconds = 7 * 24 * 60 * 60;
 export const roomIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+export function sameAvatar(left, right) {
+  const keys = Object.keys(left);
+  return right && keys.length === Object.keys(right).length && keys.every(key => left[key] === right[key]);
+}
 
 export function cleanName(value) {
   return typeof value === 'string' ? Array.from(value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim()).slice(0, 18).join('') : '';

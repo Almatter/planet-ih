@@ -52,7 +52,28 @@ try {
   assert.equal(movement.x, 580);
 
   host.send({ type: 'say', text: 'Welcome to the tea house' });
-  await guest.receive(packet => packet.type === 'chat');
+  const greeting = (await guest.receive(packet => packet.type === 'chat')).entry;
+  guest.send({ type: 'chat-delete', id: greeting.id });
+  guest.send({ type: 'chat-edit', id: greeting.id, text: 'Unauthorized edit' });
+  guest.send({ type: 'profile', id: created.player.id, name: 'Fern Willow', avatar: { body: 'Large', hair: 'Bob' } });
+  const update = await host.receive(packet => packet.type === 'profile');
+  assert.equal(update.id, joined.player.id);
+  assert.equal(update.name, 'Fern Willow');
+  assert.equal(update.avatar.hair, 'Bob');
+  assert.equal(update.avatar.body, 'Large');
+  assert.equal(Object.hasOwn(update, 'players'), false);
+
+  guest.send({ type: 'say', text: 'Please remove this' });
+  const unwanted = (await guest.receive(packet => packet.type === 'chat' && packet.entry.text === 'Please remove this')).entry;
+  await delay(500);
+  host.send({ type: 'chat-edit', id: greeting.id, text: 'Welcome to Isekai Hell' });
+  const edited = await guest.receive(packet => packet.type === 'chat-edit');
+  assert.equal(edited.id, greeting.id);
+  assert.equal(edited.text, 'Welcome to Isekai Hell');
+  host.send({ type: 'chat-delete', id: unwanted.id });
+  const removed = await guest.receive(packet => packet.type === 'chat-delete');
+  assert.equal(removed.id, unwanted.id);
+
   host.send({ type: 'mute', id: joined.player.id, seconds: 30 });
   await guest.receive(packet => packet.type === 'mute');
   guest.send({ type: 'say', text: 'This should be blocked' });
@@ -62,10 +83,10 @@ try {
   const returning = await connect(guestToken, 'Different name');
   const rejoined = await returning.receive(packet => packet.type === 'welcome');
   assert.equal(rejoined.player.id, joined.player.id);
-  assert.equal(rejoined.player.name, 'Fern');
-  assert.equal(rejoined.player.avatar.hair, 'Braids');
+  assert.equal(rejoined.player.name, 'Fern Willow');
+  assert.equal(rejoined.player.avatar.hair, 'Bob');
   assert.ok(rejoined.mutedUntil > Date.now());
-  assert.deepEqual(rejoined.chat.map(entry => entry.text), ['Welcome to the tea house']);
+  assert.deepEqual(rejoined.chat.map(entry => [entry.text, entry.edited]), [['Welcome to Isekai Hell', true]]);
 
   const otherGuests = [];
   for (let index = 0; index < 6; index++) {
@@ -88,7 +109,7 @@ try {
 
   const late = await connect(crypto.randomUUID(), 'Lark');
   assert.equal((await late.closed)[0].code, 4001);
-  console.log('Room creation, avatar, movement, chat, resume, mute, kick and close passed.');
+  console.log('Room creation, avatar updates, movement, chat moderation, resume, mute, kick and close passed.');
 } finally {
   for (const socket of sockets) socket.close();
 }

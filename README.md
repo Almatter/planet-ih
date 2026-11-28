@@ -22,6 +22,8 @@ For hair that straddles the face, unhide **Rear hair** to position a copy behind
 
 Room chat allows up to 100 characters per message. New messages appear in speech bubbles beside players for a few seconds. The fixed-height history scrolls, keeps the latest 100 messages for later arrivals and reloads, and clears when the room closes. The host can **Mute** a guest for a specified duration or **Kick** them. A muted guest can keep playing and reading chat, and can see how long remains on their mute.
 
+The host can use **Edit** or **Delete** beside a chat message. Edits are marked in the chat history, and both actions update any matching speech bubble. Players can change their display name or avatar while connected and send the changes using **Apply profile to room**.
+
 The host chooses the shared room background and music. Each player controls **Play music** and **Chat sound** for their own browser. New messages you miss show an unread count, which you can tap to jump to chat.
 
 ## Run locally

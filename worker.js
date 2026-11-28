@@ -1,10 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import { cleanAvatar } from './avatar.js';
 import { defaultAmbience } from './ambience.js';
-import { capacity, chatText, colors, height, maxMuteSeconds, position, roomIdPattern, uniqueName, validAmbience, width } from './room-rules.js';
+import { capacity, chatText, colors, height, historyLimit, maxMuteSeconds, position, roomIdPattern, sameAvatar, uniqueName, validAmbience, width } from './room-rules.js';
 
 const roomLifetime = 24 * 60 * 60 * 1000;
-const historyLimit = 100;
 const maximumSessions = 128;
 const socketOpen = 1;
 
@@ -12,7 +11,7 @@ export default {
   fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') {
-      return Response.json({ service: 'planet-ih-multiplayer', version: 1 });
+      return Response.json({ service: 'planet-ih-multiplayer', version: 2 });
     }
     const [, roomId] = /^\/rooms\/([^/]+)$/.exec(url.pathname) ?? [];
     if (!roomIdPattern.test(roomId ?? '')) return new Response('Room endpoint not found', { status: 404 });
@@ -53,6 +52,10 @@ export class HangoutRoom extends DurableObject {
       const saved = await ctx.storage.get(['room', 'chat']);
       this.room = saved.get('room');
       this.chat = saved.get('chat') ?? [];
+      if (this.chat.some(entry => !entry.id)) {
+        this.chat = this.chat.map(entry => entry.id ? entry : { ...entry, id: crypto.randomUUID() });
+        await ctx.storage.put('chat', this.chat);
+      }
     });
   }
 
@@ -143,6 +146,7 @@ export class HangoutRoom extends DurableObject {
     const roster = this.rosterState();
     send(socket, {
       type: 'welcome', player, ...roster, host: isHost, chat: this.chat, ambience: this.room.ambience,
+      profileEditing: true,
       mutedUntil: session.mutedUntil, muteDuration: session.muteDuration,
     });
     this.broadcast({ type: 'roster', ...roster }, socket);
@@ -172,13 +176,17 @@ export class HangoutRoom extends DurableObject {
       if (!text) return;
       session.lastSay = now;
       socket.serializeAttachment(session);
-      const entry = { playerId: player.id, name: player.name, color: player.color, text };
+      const entry = { id: crypto.randomUUID(), playerId: player.id, name: player.name, color: player.color, text };
       this.chat = [...this.chat.slice(1 - historyLimit), entry];
       await this.ctx.storage.put('chat', this.chat);
       this.broadcast({ type: 'chat', entry });
       return;
     }
 
+    if (packet.type === 'profile') {
+      await this.ctx.blockConcurrencyWhile(() => this.updateProfile(socket, packet));
+      return;
+    }
     if (token !== this.room.host) return;
     if (packet.type === 'ambience' && validAmbience(packet.ambience)) {
       const { backdrop, track } = packet.ambience;
@@ -189,6 +197,46 @@ export class HangoutRoom extends DurableObject {
       await this.ctx.blockConcurrencyWhile(() => this.closeRoom());
     } else if (packet.type === 'mute' || packet.type === 'kick') {
       await this.ctx.blockConcurrencyWhile(() => this.moderate(packet, now));
+    } else if (packet.type === 'chat-edit' || packet.type === 'chat-delete') {
+      await this.ctx.blockConcurrencyWhile(() => this.moderateChat(socket, packet));
+    }
+  }
+
+  async updateProfile(socket, packet) {
+    if (typeof packet.name !== 'string' || !packet.avatar || typeof packet.avatar !== 'object') return;
+    const session = socket.deserializeAttachment();
+    if (socket.readyState !== socketOpen || !session) return;
+    const { player, token, mutedUntil, muteDuration } = session;
+    const others = this.rosterState().players.filter(other => other.id !== player.id);
+    const name = uniqueName(packet.name, others);
+    const avatar = cleanAvatar(packet.avatar);
+    const update = { type: 'profile', id: player.id, name, avatar };
+    if (player.name === name && sameAvatar(avatar, player.avatar)) {
+      send(socket, update);
+      return;
+    }
+    Object.assign(player, { name, avatar });
+    await this.ctx.storage.put(`session:${token}`, { player, mutedUntil, muteDuration });
+    if (socket.readyState === socketOpen) socket.serializeAttachment(session);
+    this.broadcast(update);
+  }
+
+  async moderateChat(socket, packet) {
+    const index = this.chat.findIndex(entry => entry.id === packet.id);
+    if (index < 0) {
+      send(socket, { type: 'chat-delete', id: packet.id });
+      return;
+    }
+    if (packet.type === 'chat-edit') {
+      const text = chatText(packet.text);
+      if (!text || text === this.chat[index].text) return;
+      this.chat[index] = { ...this.chat[index], text, edited: true };
+      await this.ctx.storage.put('chat', this.chat);
+      this.broadcast({ type: 'chat-edit', id: packet.id, text });
+    } else {
+      this.chat.splice(index, 1);
+      await this.ctx.storage.put('chat', this.chat);
+      this.broadcast({ type: 'chat-delete', id: packet.id });
     }
   }
 
