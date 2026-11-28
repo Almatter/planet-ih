@@ -27,7 +27,7 @@ const avatarEditor = byId('avatar-editor');
 const shareReply = byId('share-reply');
 const joinDraftKey = 'planet-ih-join-draft';
 const socketSessionKey = 'planet-ih-multiplayer-session';
-const socketPilot = new URLSearchParams(location.search).get('multiplayer') === '1';
+const usesWebSockets = new URLSearchParams(location.search).get('multiplayer') !== '0';
 const socketEndpoint = ['127.0.0.1', 'localhost'].includes(location.hostname)
   ? 'ws://127.0.0.1:8787' : multiplayerEndpoint;
 const preview = byId('avatar-preview');
@@ -305,17 +305,17 @@ function setMode(next) {
   byId('mode').textContent = { solo: 'Solo', host: 'Hosting', join: 'Joining', guest: 'In room' }[mode];
   byId('choices').hidden = mode !== 'solo';
   byId('hosting').hidden = mode !== 'host';
-  byId('joining').hidden = mode !== 'join' || socketPilot;
-  byId('socket-join').hidden = mode !== 'join' || !socketPilot;
-  byId('invite').hidden = socketPilot;
-  byId('socket-invite').hidden = mode !== 'host' || !socketPilot;
+  byId('joining').hidden = mode !== 'join' || usesWebSockets;
+  byId('socket-join').hidden = mode !== 'join' || !usesWebSockets;
+  byId('invite').hidden = usesWebSockets;
+  byId('socket-invite').hidden = mode !== 'host' || !usesWebSockets;
   byId('socket-connect').disabled = room instanceof SocketRoom;
   byId('browser-transfer').hidden = mode !== 'join' || byId('reply').disabled || !byId('browser-invite-fallback').value;
   byId('leave').hidden = mode === 'solo';
   byId('leave').textContent = mode === 'host' ? 'Close room' : mode === 'join' ? 'Cancel join' : 'Leave room';
-  byId('room-name').hidden = mode === 'guest' || (socketPilot && mode === 'host');
+  byId('room-name').hidden = mode === 'guest' || (usesWebSockets && mode === 'host');
   const joining = mode === 'join' && (byId('reply').disabled || !byId('answer').hidden || room instanceof SocketRoom);
-  nameInput.disabled = joining || mode === 'guest' || (socketPilot && mode === 'host');
+  nameInput.disabled = joining || mode === 'guest' || (usesWebSockets && mode === 'host');
   avatarEditor.hidden = mode === 'host' || mode === 'guest' || joining;
   const canChat = mode === 'host' || mode === 'guest';
   document.querySelector('.audio-options').hidden = !canChat;
@@ -479,7 +479,7 @@ function recoverJoin(draft, message) {
 
 function inviteUrl(token) {
   const url = new URL(location.href);
-  url.search = '';
+  url.search = '?multiplayer=0';
   url.hash = /^[Ii]\./.test(token) ? token : new URLSearchParams({ invite: token }).toString();
   return url.href;
 }
@@ -498,7 +498,7 @@ function parseRoomLink(value) {
 
 function currentRoomLink(id) {
   const url = new URL(location.href);
-  url.search = '?multiplayer=1';
+  url.search = '';
   url.hash = id ? `room=${id}` : '';
   return url.href;
 }
@@ -526,11 +526,11 @@ function finishSocketSession(message) {
   reset(message);
 }
 
-function showSocketJoin(id = '') {
-  byId('socket-link-in').value = id;
-  byId('socket-link-entry').hidden = Boolean(id);
+function showSocketJoin() {
+  byId('socket-link-in').value = '';
+  byId('socket-link-entry').hidden = false;
   setMode('join');
-  setStatus(id ? 'Choose your name and avatar, then join the room.' : 'Paste the room link from your host.');
+  setStatus('Paste the room link from your host.');
 }
 
 function connectSocketRoom(session) {
@@ -605,16 +605,16 @@ nameInput.addEventListener('input', () => {
   renderRoster();
 });
 byId('host').addEventListener('click', () => {
-  if (socketPilot) {
+  if (usesWebSockets) {
     if (socketEndpoint) connectSocketRoom({ id: crypto.randomUUID(), token: crypto.randomUUID(), create: true });
     return;
   }
   setMode('host');
   setStatus(`Create a separate invite for each friend. Up to ${capacity} players can share the field.`);
 });
-byId('join').addEventListener('click', () => socketPilot ? showSocketJoin() : showJoin());
+byId('join').addEventListener('click', () => usesWebSockets ? showSocketJoin() : showJoin());
 byId('leave').addEventListener('click', () => {
-  if (!socketPilot) {
+  if (!usesWebSockets) {
     reset('Play solo or invite friends to share the field.');
   } else if (mode === 'host') {
     if (!room.end()) setStatus('Waiting to reconnect before closing the room.');
@@ -887,14 +887,20 @@ function drawOverlays(players, fontSize, now) {
   }
 }
 
-const savedJoin = socketPilot ? null : readJoinDraft();
+const savedJoin = usesWebSockets ? null : readJoinDraft();
 if (savedJoin) recoverJoin(savedJoin, 'The browser reloaded the game.');
 else reset('Play solo or invite friends to share the field.');
 function openInviteFromUrl() {
-  if (socketPilot) {
+  const fragment = location.hash.slice(1);
+  const incoming = /^[Ii]\./.test(fragment) ? fragment : new URLSearchParams(fragment).get('invite');
+  if (usesWebSockets) {
+    if (incoming && !(room instanceof SocketRoom)) {
+      location.replace(inviteUrl(incoming));
+      return;
+    }
     if (!socketEndpoint) {
       byId('choices').hidden = true;
-      setStatus('The multiplayer pilot is awaiting deployment.');
+      setStatus('Multiplayer is unavailable.');
       return;
     }
     if (room instanceof SocketRoom) {
@@ -905,11 +911,9 @@ function openInviteFromUrl() {
     if (!id) return;
     const saved = readSocketSession();
     if (saved?.id === id && roomIdPattern.test(saved.token ?? '')) connectSocketRoom(saved);
-    else showSocketJoin(id);
+    else connectSocketRoom({ id, token: crypto.randomUUID(), create: false });
     return;
   }
-  const fragment = location.hash.slice(1);
-  const incoming = /^[Ii]\./.test(fragment) ? fragment : new URLSearchParams(fragment).get('invite');
   if (!incoming) return;
   history.replaceState(null, '', location.pathname + location.search);
   if (mode === 'solo' || (mode === 'join' && !byId('reply').disabled)) {
@@ -941,4 +945,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-setInterval(() => room.tick(), socketPilot ? 100 : 65);
+setInterval(() => room.tick(), usesWebSockets ? 100 : 65);
