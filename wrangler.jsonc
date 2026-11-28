@@ -1,0 +1,14 @@
+{
+  "name": "planet-ih-multiplayer",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-28",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "SITE_ORIGIN": "https://almatter.github.io"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "HangoutRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HangoutRoom"] }]
+}

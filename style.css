@@ -48,7 +48,7 @@ button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .primary { background: var(--accent); color: var(--inset); border-color: var(--accent); }
 .primary:hover { background: #ffdfa8; }
-.actions, #hosting button, #joining button, #leave { margin-top: 10px; }
+.actions, #hosting button, #joining button, #socket-join button, #leave { margin-top: 10px; }
 .actions button { flex: 1; }
 .wide { width: 100%; }
 #status { margin-top: 12px; line-height: 1.45; }

@@ -41,6 +41,14 @@ python -m http.server 8000 --bind 127.0.0.1
 
 Push the files to a public `Almatter/planet-ih` repository. In **Settings → Pages**, select **Deploy from a branch**, then select the default branch and `/(root)`. The planned project URL is `https://almatter.github.io/planet-ih/`. The app uses relative asset paths and has no build step. [GitHub Pages setup](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
+## WebSocket pilot
+
+Open the game with `?multiplayer=1` to test the new room flow. Share the link created by **Host room**. Guests choose a name and avatar and press **Join**. A reload in the same browser tab resumes the same player session and restores recent chat. Rooms hold up to eight players, retain up to 100 recent messages, and expire after 24 hours or when the host closes them.
+
+Run `pnpm install`, `pnpm worker:dev`, and a static server on port 8786 for local development. Open `http://127.0.0.1:8786/?multiplayer=1`. With the Worker running, `pnpm test:multiplayer` checks joining, recovery, and moderation over a real WebSocket.
+
+Deploy the Worker on Cloudflare Workers Free with `pnpm worker:deploy`. Set the deployed `wss://` origin in `multiplayer-config.js` and publish the GitHub Pages site. The Worker accepts connections from `SITE_ORIGIN` in `wrangler.jsonc`. Keep Cloudflare credentials in the CLI keyring.
+
 ## Network limits
 
 The invite and reply carry WebRTC setup data, which can include network addresses. Share them only with the intended player. After the exchange, each guest connects directly to the host’s browser, which distributes the room’s positions. The prototype uses Google’s public STUN endpoint to help find a direct route. Some cellular networks, VPNs, and firewalls require a TURN relay, which is outside this prototype. If a connection fails, try both devices on the same Wi-Fi and generate a fresh invite. [WebRTC peer connections](https://webrtc.org/getting-started/peer-connections)

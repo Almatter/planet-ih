@@ -1,33 +1,14 @@
 import { decodeSignal, encodeSignal } from './signaling.js?v=5';
-import { backdrops, defaultAmbience, tracks } from './ambience.js';
+import { defaultAmbience } from './ambience.js';
 import { cleanAvatar } from './avatar.js?v=14';
+import { capacity, chatText, colors, maxMuteSeconds, position, uniqueName, validAmbience, width, height, cleanName } from './room-rules.js';
+
+export { capacity, chatLimit, colors, maxMuteSeconds, position, width, height, cleanName } from './room-rules.js';
 
 const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
 const playbackDelay = 110;
 const gatheringLimit = 30000;
-export const colors = ['#baf592', '#ffc375', '#74ddf6', '#f995bd', '#c7afff', '#f8e979', '#6ff0ce', '#ff927e'];
-export const capacity = colors.length;
-export const width = 720;
-export const height = 500;
-export const chatLimit = 100;
-export const maxMuteSeconds = 7 * 24 * 60 * 60;
 const chatBatchSize = 12;
-const floor = { left: 140, right: 580, top: 140, bottom: 427 };
-
-export function cleanName(value) {
-  return typeof value === 'string' ? Array.from(value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim()).slice(0, 18).join('') : '';
-}
-
-export function position(x, y) {
-  return {
-    x: Math.max(floor.left, Math.min(floor.right, x)),
-    y: Math.max(floor.top, Math.min(floor.bottom, y)),
-  };
-}
-
-function chatText(value) {
-  return typeof value === 'string' ? Array.from(value.replace(/\p{Cc}/gu, ' ').trim()).slice(0, chatLimit).join('') : '';
-}
 
 function gather(connection) {
   if (connection.iceGatheringState === 'complete') return Promise.resolve();
@@ -91,8 +72,7 @@ export class Room {
   }
 
   applyAmbience(ambience) {
-    if (typeof ambience?.backdrop !== 'string' || typeof ambience.track !== 'string' ||
-        !Object.hasOwn(backdrops, ambience.backdrop) || !Object.hasOwn(tracks, ambience.track)) return false;
+    if (!validAmbience(ambience)) return false;
     if (this.ambience.backdrop === ambience.backdrop && this.ambience.track === ambience.track) return false;
     this.ambience = { backdrop: ambience.backdrop, track: ambience.track };
     this.onAmbience?.(this.ambience);
@@ -197,12 +177,7 @@ export class Room {
     const player = this.players.get(peer.id);
     if (packet?.type === 'hello' && !player) {
       const roster = [...this.players.values()];
-      const base = cleanName(packet.name) || 'Traveler';
-      const names = new Set(roster.map(entry => entry.name.toLowerCase()));
-      let name = base;
-      for (let number = 2; names.has(name.toLowerCase()); number++) {
-        name = `${Array.from(base).slice(0, 15).join('')} ${number}`;
-      }
+      const name = uniqueName(packet.name, roster);
       const color = colors.find(candidate => roster.every(entry => entry.color !== candidate));
       const spawn = position(width / 2 + (roster.length % 4 - 1.5) * 70, height / 2 + 53 + 58 * Math.floor(roster.length / 4));
       const guest = { id: peer.id, name, color, avatar: cleanAvatar(packet.avatar), ...spawn };

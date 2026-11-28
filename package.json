@@ -1,0 +1,13 @@
+{
+  "name": "planet-ih",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "worker:dev": "wrangler dev --ip 127.0.0.1 --port 8787 --var LOCAL_SITE_ORIGIN:http://127.0.0.1:8786",
+    "worker:deploy": "wrangler deploy",
+    "test:multiplayer": "node tests/websocket-room.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.0"
+  }
+}

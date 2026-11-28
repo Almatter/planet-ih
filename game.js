@@ -1,4 +1,7 @@
-import { Room, capacity, chatLimit, maxMuteSeconds, cleanName, colors, width, height, position } from './room.js?v=15';
+import { Room, capacity, chatLimit, maxMuteSeconds, cleanName, colors, width, height, position } from './room.js?v=17';
+import { SocketRoom } from './socket-room.js?v=17';
+import { multiplayerEndpoint } from './multiplayer-config.js?v=17';
+import { roomIdPattern } from './room-rules.js';
 import { avatarArtReady, avatarBounds, avatarOptions, cleanAvatar, drawAvatar, setPublishedAvatarLayout, walkPose } from './avatar.js?v=14';
 import { loadAvatarLayout } from './avatar-layout.js?v=14';
 import { backdrops, defaultAmbience, tracks } from './ambience.js';
@@ -23,6 +26,10 @@ const chatEnd = byId('chat-end');
 const avatarEditor = byId('avatar-editor');
 const shareReply = byId('share-reply');
 const joinDraftKey = 'planet-ih-join-draft';
+const socketSessionKey = 'planet-ih-multiplayer-session';
+const socketPilot = new URLSearchParams(location.search).get('multiplayer') === '1';
+const socketEndpoint = ['127.0.0.1', 'localhost'].includes(location.hostname)
+  ? 'ws://127.0.0.1:8787' : multiplayerEndpoint;
 const preview = byId('avatar-preview');
 const previewContext = preview.getContext('2d');
 const previewAngles = document.querySelectorAll('[data-angle]');
@@ -284,8 +291,7 @@ function renderRoster() {
       kick.textContent = 'Kick';
       kick.setAttribute('aria-label', `Kick ${player.name}`);
       kick.addEventListener('click', () => {
-        room.kick(player.id);
-        setStatus(`${player.name} was removed from the room.`);
+        if (room.kick(player.id) !== false) setStatus(`${player.name} was removed from the room.`);
       });
       moderation.append(mute, kick);
       item.append(moderation);
@@ -299,13 +305,18 @@ function setMode(next) {
   byId('mode').textContent = { solo: 'Solo', host: 'Hosting', join: 'Joining', guest: 'In room' }[mode];
   byId('choices').hidden = mode !== 'solo';
   byId('hosting').hidden = mode !== 'host';
-  byId('joining').hidden = mode !== 'join';
+  byId('joining').hidden = mode !== 'join' || socketPilot;
+  byId('socket-join').hidden = mode !== 'join' || !socketPilot;
+  byId('invite').hidden = socketPilot;
+  byId('socket-invite').hidden = mode !== 'host' || !socketPilot;
+  byId('socket-connect').disabled = room instanceof SocketRoom;
   byId('browser-transfer').hidden = mode !== 'join' || byId('reply').disabled || !byId('browser-invite-fallback').value;
   byId('leave').hidden = mode === 'solo';
   byId('leave').textContent = mode === 'host' ? 'Close room' : mode === 'join' ? 'Cancel join' : 'Leave room';
-  byId('room-name').hidden = mode === 'guest';
-  nameInput.disabled = mode === 'join' && (byId('reply').disabled || !byId('answer').hidden) || mode === 'guest';
-  avatarEditor.hidden = mode === 'host' || mode === 'guest' || (mode === 'join' && byId('reply').disabled);
+  byId('room-name').hidden = mode === 'guest' || (socketPilot && mode === 'host');
+  const joining = mode === 'join' && (byId('reply').disabled || !byId('answer').hidden || room instanceof SocketRoom);
+  nameInput.disabled = joining || mode === 'guest' || (socketPilot && mode === 'host');
+  avatarEditor.hidden = mode === 'host' || mode === 'guest' || joining;
   const canChat = mode === 'host' || mode === 'guest';
   document.querySelector('.audio-options').hidden = !canChat;
   updateChatAccess();
@@ -473,6 +484,115 @@ function inviteUrl(token) {
   return url.href;
 }
 
+function parseRoomLink(value) {
+  const text = value.trim();
+  if (roomIdPattern.test(text)) return text;
+  try {
+    const url = new URL(text);
+    const id = new URLSearchParams(url.hash.slice(1)).get('room');
+    if (url.origin === location.origin && roomIdPattern.test(id ?? '')) return id;
+  } catch {
+    // The field accepts either an invite URL or a room ID.
+  }
+}
+
+function currentRoomLink(id) {
+  const url = new URL(location.href);
+  url.search = '?multiplayer=1';
+  url.hash = id ? `room=${id}` : '';
+  return url.href;
+}
+
+function readSocketSession() {
+  try {
+    return JSON.parse(sessionStorage.getItem(socketSessionKey));
+  } catch {
+    return null;
+  }
+}
+
+function storeSocketSession(session) {
+  try {
+    if (session) sessionStorage.setItem(socketSessionKey, JSON.stringify(session));
+    else sessionStorage.removeItem(socketSessionKey);
+  } catch {
+    // The room still works while the current page is running.
+  }
+}
+
+function finishSocketSession(message) {
+  storeSocketSession(null);
+  history.replaceState(null, '', currentRoomLink());
+  reset(message);
+}
+
+function showSocketJoin(id = '') {
+  byId('socket-link-in').value = id;
+  byId('socket-link-entry').hidden = Boolean(id);
+  setMode('join');
+  setStatus(id ? 'Choose your name and avatar, then join the room.' : 'Paste the room link from your host.');
+}
+
+function connectSocketRoom(session) {
+  storeSocketSession(session);
+  const link = currentRoomLink(session.id);
+  history.replaceState(null, '', link);
+  byId('room-link').value = link;
+  byId('socket-link-in').value = session.id;
+  byId('socket-link-entry').hidden = true;
+  const networkRoom = new SocketRoom(room.local, {
+    change(joined) {
+      if (joined) {
+        destination = undefined;
+        storeSocketSession(session);
+        setMode(networkRoom.isHost ? 'host' : 'guest');
+        setStatus(networkRoom.isHost ? 'Room open. Share the invite link with your friends.' : 'Connected to the room.');
+      }
+      renderRoster();
+    },
+    status(message, ended) {
+      if (ended) finishSocketSession(message);
+      else setStatus(message);
+    },
+    chat: showChat,
+    ambience: updateAmbience,
+    mute: showMute,
+    replaceChat(entries) {
+      chatLog.replaceChildren();
+      bubbles.clear();
+      byId('chat-empty').hidden = Boolean(entries.length);
+      if (entries.length) showChat(entries, true);
+      chatHistory.scrollTop = chatHistory.scrollHeight;
+    },
+  });
+  room.close();
+  room = networkRoom;
+  setMode('join');
+  setStatus(session.resume ? 'Returning to the room…' : session.create ? 'Opening your room…' : 'Joining the room…');
+  room.connect(socketEndpoint, session);
+}
+
+byId('socket-join').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!socketEndpoint || room instanceof SocketRoom) return;
+  const id = parseRoomLink(byId('socket-link-in').value);
+  if (!id) {
+    setStatus('Paste a Planet IH room link.');
+    return;
+  }
+  connectSocketRoom({ id, token: crypto.randomUUID(), create: false });
+});
+
+const shareRoomLink = byId('share-room-link');
+shareRoomLink.hidden = typeof navigator.share !== 'function';
+shareRoomLink.addEventListener('click', async () => {
+  try {
+    await navigator.share({ url: byId('room-link').value });
+  } catch (error) {
+    if (error.name !== 'AbortError' && mode === 'host') setStatus('Use Copy room link to send the invite.');
+  }
+});
+
 nameInput.addEventListener('input', () => {
   const requested = cleanName(nameInput.value) || 'Traveler';
   const guestNames = new Set([...room.players.values()].filter(player => player !== room.local).map(player => player.name.toLowerCase()));
@@ -485,11 +605,23 @@ nameInput.addEventListener('input', () => {
   renderRoster();
 });
 byId('host').addEventListener('click', () => {
+  if (socketPilot) {
+    if (socketEndpoint) connectSocketRoom({ id: crypto.randomUUID(), token: crypto.randomUUID(), create: true });
+    return;
+  }
   setMode('host');
   setStatus(`Create a separate invite for each friend. Up to ${capacity} players can share the field.`);
 });
-byId('join').addEventListener('click', () => showJoin());
-byId('leave').addEventListener('click', () => reset('Play solo or invite friends to share the field.'));
+byId('join').addEventListener('click', () => socketPilot ? showSocketJoin() : showJoin());
+byId('leave').addEventListener('click', () => {
+  if (!socketPilot) {
+    reset('Play solo or invite friends to share the field.');
+  } else if (mode === 'host') {
+    if (!room.end()) setStatus('Waiting to reconnect before closing the room.');
+  } else {
+    finishSocketSession('Play solo or invite friends to share the field.');
+  }
+});
 
 byId('invite').addEventListener('click', async () => {
   const activeRoom = room;
@@ -586,6 +718,7 @@ shareReply.addEventListener('click', async () => {
 });
 
 for (const [buttonId, fieldId] of [
+  ['copy-room-link', 'room-link'],
   ['copy-invite', 'invite-code'], ['discord-invite', 'discord-invite-fallback'],
   ['copy-browser-invite', 'browser-invite-fallback'],
   ['copy-reply', 'reply-code'], ['discord-reply', 'reply-code'],
@@ -597,6 +730,7 @@ for (const [buttonId, fieldId] of [
     try {
       await navigator.clipboard.writeText(text);
       const messages = {
+        'copy-room-link': 'Room link copied. Send it to your friends.',
         'copy-invite': 'Invite link copied. Send it to one friend.',
         'discord-invite': 'Invite code copied. Your friend can copy it from Discord and paste it under Join room in their browser.',
         'copy-browser-invite': 'Invite copied. Paste it into your browser’s address bar.',
@@ -626,10 +760,18 @@ canvas.addEventListener('click', event => {
 addEventListener('blur', () => keys.clear());
 addEventListener('pagehide', event => {
   audio.setTrack('none');
-  if (!event.persisted) room.close();
+  if (room instanceof SocketRoom) room.suspend();
+  else if (!event.persisted) room.close();
 });
 addEventListener('pageshow', event => {
   if (event.persisted) updateAmbience(room.ambience);
+  if (room instanceof SocketRoom) room.probe();
+});
+addEventListener('online', () => {
+  if (room instanceof SocketRoom) room.probe();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && room instanceof SocketRoom) room.probe();
 });
 
 function move(active, seconds) {
@@ -745,10 +887,27 @@ function drawOverlays(players, fontSize, now) {
   }
 }
 
-const savedJoin = readJoinDraft();
+const savedJoin = socketPilot ? null : readJoinDraft();
 if (savedJoin) recoverJoin(savedJoin, 'The browser reloaded the game.');
 else reset('Play solo or invite friends to share the field.');
 function openInviteFromUrl() {
+  if (socketPilot) {
+    if (!socketEndpoint) {
+      byId('choices').hidden = true;
+      setStatus('The multiplayer pilot is awaiting deployment.');
+      return;
+    }
+    if (room instanceof SocketRoom) {
+      history.replaceState(null, '', currentRoomLink(room.session.id));
+      return;
+    }
+    const id = parseRoomLink(location.href);
+    if (!id) return;
+    const saved = readSocketSession();
+    if (saved?.id === id && roomIdPattern.test(saved.token ?? '')) connectSocketRoom(saved);
+    else showSocketJoin(id);
+    return;
+  }
   const fragment = location.hash.slice(1);
   const incoming = /^[Ii]\./.test(fragment) ? fragment : new URLSearchParams(fragment).get('invite');
   if (!incoming) return;
@@ -782,4 +941,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-setInterval(() => room.tick(), 65);
+setInterval(() => room.tick(), socketPilot ? 100 : 65);

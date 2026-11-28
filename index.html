@@ -7,8 +7,8 @@
   <meta name="description" content="Meet friends in the Isekai Hell tea house.">
   <title>Planet IH</title>
   <link rel="preload" href="./assets/avatar-atlas.png?v=14" as="image">
-  <link rel="stylesheet" href="./style.css?v=10">
-  <script type="module" src="./game.js?v=16"></script>
+  <link rel="stylesheet" href="./style.css?v=11">
+  <script type="module" src="./game.js?v=17"></script>
 </head>
 <body>
   <main>
@@ -46,6 +46,12 @@
             <div><label for="track">Room music</label><select id="track"></select></div>
           </div>
           <button id="invite" class="primary wide">Create invite</button>
+          <div id="socket-invite" hidden>
+            <label for="room-link">Invite link</label>
+            <input id="room-link" readonly spellcheck="false">
+            <button id="copy-room-link" class="primary wide">Copy room link</button>
+            <button id="share-room-link" class="wide" hidden>Share room link</button>
+          </div>
           <div id="offer" hidden>
             <label for="invite-code">Send this link to one friend</label>
             <textarea id="invite-code" rows="2" readonly spellcheck="false"></textarea>
@@ -77,6 +83,13 @@
             <button id="discord-reply" class="wide">Copy Discord reply</button>
           </div>
         </div>
+        <form id="socket-join" hidden>
+          <div id="socket-link-entry">
+            <label for="socket-link-in">Room link</label>
+            <input id="socket-link-in" autocomplete="off" spellcheck="false" inputmode="url">
+          </div>
+          <button id="socket-connect" class="primary wide" type="submit">Join</button>
+        </form>
         <button id="leave" class="wide" hidden>Leave room</button>
         <div class="audio-options" role="group" aria-label="Personal audio" hidden>
           <p id="room-track"></p>
